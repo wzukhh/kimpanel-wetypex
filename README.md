@@ -52,8 +52,6 @@ gnome-extensions install --force kimpanel@kde.org.shell-extension.zip
 | --- | --- |
 | ![展开候选 / Expanded candidates](screenshots/candidate-grid.png) | ![行数设置 / Row-count preference](screenshots/preferences.png) |
 
-设置截图拍摄于改名前。The preferences screenshot predates the display-name change.
-
 ## 许可 / License
 
 扩展源代码遵循 [GNU GPL](COPYING)，保留上游作者及贡献者的版权。翻译源文件位于 `po/`。
