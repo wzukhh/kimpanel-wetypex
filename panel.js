@@ -15,6 +15,14 @@ function createLabel(params) {
     return label;
 }
 
+function measureLabel(label) {
+    const layout = label.clutter_text.get_layout().copy();
+    layout.set_width(-1);
+    layout.set_text(label.text, -1);
+    const [width] = layout.get_pixel_size();
+    return label.get_theme_node().adjust_preferred_width(width, width)[1];
+}
+
 export class InputPanel extends GObject.Object {
     static {
         GObject.registerClass(this);
@@ -213,10 +221,13 @@ export class InputPanel extends GObject.Object {
         const cellWidths = Array(this.gridColumns).fill(0);
         items.forEach((item, i) => {
             const column = i % this.gridColumns;
-            item.set_width(-1);
-            const margins = item.get_margin_left() + item.get_margin_right();
-            cellWidths[column] = Math.max(cellWidths[column],
-                item.get_preferred_width(-1)[1] - margins);
+            // Reused cells already have a fixed width. Measure the current
+            // labels directly so the previous allocation cannot cap them.
+            const theme = item.get_theme_node();
+            const contentWidth = measureLabel(item.numberLabel) +
+                measureLabel(item.wordLabel) + theme.get_length('spacing');
+            const [, width] = theme.adjust_preferred_width(contentWidth, contentWidth);
+            cellWidths[column] = Math.max(cellWidths[column], Math.ceil(width));
         });
         items.forEach((item, i) => {
             item.set_width(Math.min(maxCellWidth, cellWidths[i % this.gridColumns]));
