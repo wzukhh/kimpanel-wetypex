@@ -1,0 +1,15 @@
+{
+  "description": "KDE Kimpanel input method panel for GNOME Shell with expandable WeTypeX candidates",
+  "extension-id": "kimpanel",
+  "gettext-domain": "gnome-shell-extensions-kimpanel",
+  "name": "KimPanel",
+  "settings-schema": "org.gnome.shell.extensions.kimpanel",
+  "shell-version": [
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/wzukhh/kimpanel-wetypex",
+  "uuid": "kimpanel@kde.org",
+  "version": 92
+}
