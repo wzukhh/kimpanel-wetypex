@@ -6,6 +6,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {InputPanel} from './panel.js';
+import {flatLayout, hasCandidateActions} from './candidateGrid.js';
 import {KimIndicator} from './indicator.js';
 import {KimMenu} from './menu.js';
 import * as Lib from './lib.js';
@@ -77,6 +78,7 @@ const HelperIface = '<node> \
 const CandidateGridIface = `<node>
 <interface name="org.fcitx.WeTypeX.CandidateGrid">
     <method name="GetRows"><arg type="i" direction="out"/></method>
+    <method name="SupportsCandidateActions"><arg type="b" direction="out"/></method>
     <signal name="RowsChanged"><arg type="i"/></signal>
 </interface>
 </node>`;
@@ -100,6 +102,7 @@ class Kimpanel extends GObject.Object {
         this._helperImpl.export(Gio.DBus.session, '/org/fcitx/GnomeHelper');
         this._gridImpl = Gio.DBusExportedObject.wrapJSObject(CandidateGridIface, {
             GetRows: () => this.settings.get_int('expanded-rows'),
+            SupportsCandidateActions: () => true,
         });
         this._gridImpl.export(Gio.DBus.session, '/org/kde/impanel/candidate_grid');
         this.gridRowsSignal = this.settings.connect('changed::expanded-rows', () => {
@@ -139,6 +142,7 @@ class Kimpanel extends GObject.Object {
     }
 
     releaseCandidateGrid() {
+        this.resetCandidateActions();
         if (this.candidateGridOwner) {
             Gio.bus_unown_name(this.candidateGridOwner);
             this.candidateGridOwner = 0;
@@ -197,6 +201,8 @@ class Kimpanel extends GObject.Object {
             changed = true;
             this.label = value[0];
             this.table = value[1];
+            this.allowsUnnumberedCandidates = false;
+            this.resetCandidateActions();
             break;
         case 'UpdateLookupTableCursor':
             if (this.pos != value[0])
@@ -239,6 +245,8 @@ class Kimpanel extends GObject.Object {
         this.preedit = '';
         this.aux = '';
         this.layoutHint = 0;
+        this.allowsUnnumberedCandidates = false;
+        this.resetCandidateActions();
         this.x = 0;
         this.y = 0;
         this.w = 0;
@@ -278,8 +286,8 @@ class Kimpanel extends GObject.Object {
     }
 
     isLookupTableVertical() {
-        return this.layoutHint == 0 ? Lib.isLookupTableVertical(this.settings)
-                                    : (this.layoutHint == 1);
+        const layout = flatLayout(this.layoutHint);
+        return layout === 0 ? Lib.isLookupTableVertical(this.settings) : layout === 1;
     }
 
     getTextStyle() { return Lib.getTextStyle(this.settings); }
@@ -335,7 +343,8 @@ class Kimpanel extends GObject.Object {
                          : inputpanel.hidePreedit();
 
         this.inputpanel.setLookupTable(this.label, this.table,
-                                       this.showLookupTable, this.layoutHint);
+                                       this.showLookupTable, this.layoutHint,
+                                       this.candidateActions, this.allowsUnnumberedCandidates);
         this.inputpanel.setLookupTableCursor(this.cursor);
         this.inputpanel.updatePosition();
     }
@@ -379,11 +388,52 @@ class Kimpanel extends GObject.Object {
     SetRelativeSpotRectV2(x, y, w, h, scale) {
         this.setRect(x, y, w, h, true, scale);
     }
+    resetCandidateActions() {
+        const request = this.candidateActionsRequest;
+        this.candidateActionsRequest = null;
+        this.candidateActionsLayout = 0;
+        this.candidateActions = [];
+        request?.cancel();
+    }
+    loadCandidateActions(layout) {
+        if (this.candidateActionsLayout === layout)
+            return;
+        this.resetCandidateActions();
+        if (!hasCandidateActions(layout))
+            return;
+
+        const request = new Gio.Cancellable();
+        this.candidateActionsRequest = request;
+        this.candidateActionsLayout = layout;
+        this.conn.call('org.fcitx.Fcitx5', '/wetypex/candidate_grid',
+            'org.fcitx.WeTypeX.CandidateGrid', 'GetCandidateActions',
+            new GLib.Variant('(i)', [layout]), new GLib.VariantType('(as)'),
+            Gio.DBusCallFlags.NO_AUTO_START, 1000, request, (connection, result) => {
+                let actions = [];
+                try {
+                    [actions] = connection.call_finish(result).deep_unpack();
+                } catch {
+                    // The candidate text is usable while metadata is unavailable.
+                }
+                // A later visit to the same page can reuse its layout value.
+                if (this.candidateActionsRequest !== request)
+                    return;
+                this.candidateActionsRequest = null;
+                if (!actions.length) {
+                    this.candidateActionsLayout = 0;
+                    return;
+                }
+                this.candidateActions = actions;
+                this.updateInputPanel();
+            });
+    }
     SetLookupTable(labels, texts, attrs, hasPrev, hasNext, cursor, layout) {
         this.label = labels;
         this.table = texts;
         this.cursor = cursor;
         this.layoutHint = layout;
+        this.allowsUnnumberedCandidates = true;
+        this.loadCandidateActions(layout);
         this.inputpanel.setVertical(this.isLookupTableVertical());
         this.updateInputPanel();
     }

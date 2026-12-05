@@ -55,9 +55,12 @@
 .kimpanel-candidate-item {
   border-radius: 8px;
   margin: 2px;
-}
-.kimpanel-grid-cell {
   spacing: 0;
+}
+.kimpanel-tool-icon {
+  icon-size: 1.12em;
+  padding-left: 0.1em;
+  padding-right: 0.25em;
 }
 .kimpanel-candidate-item:active {
   background-color: #3584e4;

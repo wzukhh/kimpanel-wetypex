@@ -1,4 +1,5 @@
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import St from 'gi://St';
 import GObject from 'gi://GObject';
 import Mtk from 'gi://Mtk';
@@ -6,7 +7,11 @@ import Pango from 'gi://Pango';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Params from 'resource:///org/gnome/shell/misc/params.js';
 import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
-import {gridColumns, gridViewport} from './candidateGrid.js';
+import {fitGridWidths, gridColumns, gridViewport} from './candidateGrid.js';
+
+const toolIconDirectory = Gio.File.new_for_uri(import.meta.url).get_parent().get_child('icons');
+const TOOL_ICONS = new Map(['calculator', 'clipboard', 'hotwords', 'symbols'].map(id =>
+    [id, Gio.FileIcon.new(toolIconDirectory.get_child(`${id}-symbolic.svg`))]));
 
 function createLabel(params) {
     let label = new St.Label(params);
@@ -15,10 +20,10 @@ function createLabel(params) {
     return label;
 }
 
-function measureLabel(label) {
+function measureLabel(label, text = label.text) {
     const layout = label.clutter_text.get_layout().copy();
     layout.set_width(-1);
-    layout.set_text(label.text, -1);
+    layout.set_text(text, -1);
     const [width] = layout.get_pixel_size();
     return label.get_theme_node().adjust_preferred_width(width, width)[1];
 }
@@ -56,6 +61,8 @@ export class InputPanel extends GObject.Object {
         this.candidateItems = [];
         this.gridRows = [];
         this.gridColumns = 0;
+        this.flatPanelWidth = 0;
+        this.flatTableWidth = 0;
         this.gridCursor = -1;
         this.layout.add_child(this.upperLayout);
 
@@ -124,18 +131,15 @@ export class InputPanel extends GObject.Object {
             style: this.text_style,
             reactive: true,
         };
-        const item = inGrid ? new St.BoxLayout(props) : createLabel(props);
+        const item = new St.BoxLayout(props);
+        item.numberLabel = createLabel({y_align: Clutter.ActorAlign.CENTER});
+        item.wordLabel = createLabel({x_expand: inGrid, y_align: Clutter.ActorAlign.CENTER});
         if (inGrid) {
             item.add_style_class_name('kimpanel-grid-cell');
-            item.numberLabel = createLabel({y_align: Clutter.ActorAlign.CENTER});
-            item.wordLabel = createLabel({
-                x_expand: true,
-                y_align: Clutter.ActorAlign.CENTER,
-            });
             item.wordLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            item.add_child(item.numberLabel);
-            item.add_child(item.wordLabel);
         }
+        item.add_child(item.numberLabel);
+        item.add_child(item.wordLabel);
         item.candidate_index = index;
         item.connect('button-release-event', () => {
             if (!item.ignore_focus)
@@ -150,19 +154,36 @@ export class InputPanel extends GObject.Object {
         return item;
     }
 
-    setLookupTable(label, table, visible, layout) {
+    setLookupTable(label, table, visible, layout, actions, allowsUnnumberedCandidates) {
         this.gridLayout = layout;
         const count = visible ? table.length : 0;
         const columns = count ? gridColumns(layout) : 0;
-        // The protocol puts auxiliary text before the candidate slots.
-        const auxiliary = columns && label[0] === '' ? 1 : 0;
+        // The auxiliary row can change while Fcitx keeps the same candidates.
+        // Action IDs address the actual candidates, excluding that row.
+        const actionOffset = table.length - actions.length;
+        const hasActions = actions.length > 0 &&
+            (actionOffset === 0 || (actionOffset === 1 && label[0] === ''));
+        const auxiliary = hasActions ? actionOffset :
+            Number(label[0] === '' && Boolean(columns || label[1]));
+        const gridAuxiliary = columns ? auxiliary : 0;
+        if (!this.gridColumns && this.panel.visible && this.candidateItems.length) {
+            const [panelWidth] = this.panel.get_allocation_box().get_size();
+            const [tableWidth] = this.lookupTableLayout.get_allocation_box().get_size();
+            if (panelWidth > 0 && tableWidth > 0) {
+                this.flatPanelWidth = panelWidth;
+                this.flatTableWidth = tableWidth;
+            }
+        }
+        if (!columns && this.gridColumns) {
+            this.panel.set_width(-1);
+        }
         if (this.candidateItems.length !== count || this.gridColumns !== columns ||
-            this.gridAuxiliary !== auxiliary) {
+            this.gridAuxiliary !== gridAuxiliary) {
             this.lookupTableLayout.destroy_all_children();
             this.candidateItems = [];
             this.gridRows = [];
             this.gridColumns = columns;
-            this.gridAuxiliary = auxiliary;
+            this.gridAuxiliary = gridAuxiliary;
             this.setVertical(this.kimpanel.isLookupTableVertical());
             let row = this.lookupTableLayout;
             for (let i = 0; i < count; i++) {
@@ -181,19 +202,44 @@ export class InputPanel extends GObject.Object {
 
         const gridNumbers = Array(columns).fill('');
         for (let i = auxiliary; columns && i < count; i++) {
-            const number = label[i]?.trimEnd();
-            if (number)
-                gridNumbers[(i - auxiliary) % columns] = number + '\u2009';
+            if (label[i]?.trim())
+                gridNumbers[(i - auxiliary) % columns] = label[i];
         }
         this.candidateItems.forEach((item, i) => {
-            item.ignore_focus = !label[i];
-            if (item.numberLabel) {
+            // Fcitx accepts valid candidate positions even with empty labels
+            // and discards clicks on an auxiliary row without a label.
+            item.ignore_focus = i < auxiliary || (!allowsUnnumberedCandidates && !label[i]);
+            const icon = hasActions ? TOOL_ICONS.get(actions[i - auxiliary]) : undefined;
+            if (icon) {
+                if (!item.toolIcon) {
+                    item.toolIcon = new St.Icon({
+                        style_class: 'kimpanel-tool-icon',
+                        y_align: Clutter.ActorAlign.CENTER,
+                    });
+                    item.insert_child_above(item.toolIcon, item.numberLabel);
+                }
+                item.toolIcon.gicon = icon;
+            } else if (item.toolIcon) {
+                item.toolIcon.destroy();
+                item.toolIcon = null;
+            }
+            item.accessible_name = (label[i] ?? '') + table[i];
+            if (columns && i >= auxiliary) {
                 // The invisible number reserves the same text indent in every row.
                 item.numberLabel.text = gridNumbers[(i - auxiliary) % columns];
                 item.numberLabel.opacity = label[i]?.trimEnd() ? 255 : 0;
-                item.wordLabel.text = table[i];
+                item.wordText = table[i];
+                item.wordLabel.text = item.wordText;
+            } else if (icon) {
+                // WeTypeX can provide the number as part of the text instead
+                // of using Fcitx's separate candidate label.
+                const number = label[i]?.trim() ? '' : table[i].match(/^[1-9]/u)?.[0] ?? '';
+                item.numberLabel.text = (label[i] ?? '') + number;
+                item.numberLabel.visible = Boolean(item.numberLabel.text.trim());
+                item.wordLabel.text = table[i].slice(number.length);
             } else {
-                item.text = (label[i] ?? '') + table[i];
+                item.numberLabel.hide();
+                item.wordLabel.text = item.accessible_name;
             }
             if (item.ignore_focus)
                 item.remove_style_pseudo_class('hover');
@@ -219,18 +265,65 @@ export class InputPanel extends GObject.Object {
             Math.floor((workArea.width - 56) / this.gridColumns)));
         const items = this.candidateItems.slice(this.gridAuxiliary);
         const cellWidths = Array(this.gridColumns).fill(0);
+        const firstRowWidths = Array(this.gridColumns).fill(0);
+        const toolWidths = Array(this.gridColumns).fill(0);
+        const minimums = Array(this.gridColumns).fill(0);
+        const firstGlyphWidths = Array(this.gridColumns).fill(0);
+        let rowMargins = 0;
+        const metrics = [];
         items.forEach((item, i) => {
             const column = i % this.gridColumns;
             // Reused cells already have a fixed width. Measure the current
             // labels directly so the previous allocation cannot cap them.
             const theme = item.get_theme_node();
-            const contentWidth = measureLabel(item.numberLabel) +
-                measureLabel(item.wordLabel) + theme.get_length('spacing');
+            const iconWidth = item.toolIcon?.get_preferred_width(-1)[1] ?? 0;
+            const labelWidth = measureLabel(item.numberLabel) + iconWidth;
+            const wordWidth = measureLabel(item.wordLabel, item.wordText);
+            const contentWidth = labelWidth + wordWidth;
             const [, width] = theme.adjust_preferred_width(contentWidth, contentWidth);
-            cellWidths[column] = Math.max(cellWidths[column], Math.ceil(width));
+            const cellWidth = item.toolIcon ? Math.ceil(width) :
+                Math.min(maxCellWidth, Math.ceil(width));
+            cellWidths[column] = Math.max(cellWidths[column], cellWidth);
+            if (i < this.gridColumns) {
+                firstRowWidths[column] = cellWidth;
+                rowMargins += item.get_margin_left() + item.get_margin_right();
+            }
+            if (item.toolIcon)
+                toolWidths[column] = Math.max(toolWidths[column], cellWidth);
+            const letters = Array.from(item.wordText);
+            const wordMinimum = letters.length > 2
+                ? measureLabel(item.wordLabel, letters[0] + '…') : wordWidth;
+            const paddedMinimum = theme.adjust_preferred_width(0,
+                labelWidth + wordMinimum)[1];
+            minimums[column] = Math.max(minimums[column],
+                Math.min(cellWidth, Math.ceil(paddedMinimum)));
+            const firstGlyph = letters.length > 1
+                ? measureLabel(item.wordLabel, letters[0]) : wordWidth;
+            const paddedFirstGlyph = theme.adjust_preferred_width(0, labelWidth + firstGlyph)[1];
+            firstGlyphWidths[column] = Math.max(firstGlyphWidths[column],
+                Math.min(minimums[column], Math.ceil(paddedFirstGlyph)));
+            metrics.push({first: letters[0] ?? '', width, paddedMinimum});
         });
+        // Lock the outer actor to the actual preceding single-row allocation.
+        // Later rows share that budget even when their widest cells differ.
+        const available = Math.max(0, workArea.width - 56 - rowMargins);
+        const baseline = this.flatTableWidth ? this.flatTableWidth - rowMargins :
+            firstRowWidths.reduce((sum, width) => sum + width, 0);
+        const budget = Math.max(0, Math.floor(Math.min(baseline, available)));
+        const widths = [toolWidths, firstRowWidths, minimums, cellWidths].reduce((reserved, preferred) => {
+            const targets = preferred.map((width, column) => Math.max(width, reserved[column]));
+            return fitGridWidths(targets, reserved, budget);
+        }, firstGlyphWidths);
+        if (this.flatPanelWidth)
+            this.panel.set_width(Math.min(this.flatPanelWidth, workArea.width - 16));
         items.forEach((item, i) => {
-            item.set_width(Math.min(maxCellWidth, cellWidths[i % this.gridColumns]));
+            const width = widths[i % this.gridColumns];
+            const measure = metrics[i];
+            // If the budget fits one Han character but no ellipsis, keep the
+            // character visible instead of turning the whole word into dots.
+            item.wordLabel.text = width < measure.width && width < measure.paddedMinimum &&
+                /^\p{Unified_Ideograph}$/u.test(measure.first) ? measure.first : item.wordText;
+            item.set_width(width);
         });
         const heights = this.gridRows.map(row => {
             row.show();
