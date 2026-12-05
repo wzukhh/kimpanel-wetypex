@@ -57,6 +57,14 @@
   margin: 2px;
   spacing: 0;
 }
+.kimpanel-grid-cell {
+  margin: 0;
+  padding-left: 0.4em;
+  padding-right: 0.4em;
+}
+.kimpanel-grid-row {
+  spacing: 4px;
+}
 .kimpanel-tool-icon {
   icon-size: 1.12em;
   padding-left: 0.1em;

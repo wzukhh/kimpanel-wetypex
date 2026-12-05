@@ -17,27 +17,6 @@ export function gridColumns(layout) {
     return columns >= 3 && columns <= 9 ? columns : 0;
 }
 
-export function fitGridWidths(widths, minimums, budget) {
-    const total = widths.reduce((sum, width) => sum + width, 0);
-    if (total <= budget)
-        return widths;
-    const minimum = minimums.reduce((sum, width) => sum + width, 0);
-    const reserve = minimum <= budget ? minimums : widths.map(() => 0);
-    const spare = budget - reserve.reduce((sum, width) => sum + width, 0);
-    const weights = minimum <= budget
-        ? widths.map((width, column) => width - reserve[column]) : minimums;
-    const remaining = weights.reduce((sum, width) => sum + width, 0);
-    let used = 0;
-    let weight = 0;
-    return weights.map((width, column) => {
-        weight += width;
-        const next = Math.floor(weight * spare / remaining);
-        const allocation = reserve[column] + next - used;
-        used = next;
-        return allocation;
-    });
-}
-
 export function gridViewport(rowHeights, active, spaceAbove, spaceBelow, chrome) {
     const height = chrome + rowHeights.reduce((sum, row) => sum + row, 0);
     const above = height > spaceBelow && spaceAbove > spaceBelow;
@@ -51,5 +30,5 @@ export function gridViewport(rowHeights, active, spaceAbove, spaceBelow, chrome)
         used += rowHeights[--first];
     while (end < rowHeights.length && used + rowHeights[end] <= capacity)
         used += rowHeights[end++];
-    return {above, first, end};
+    return {above, first, end, capacity};
 }
