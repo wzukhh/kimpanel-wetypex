@@ -4,7 +4,7 @@
 
 ## 简体中文
 
-KimPanel 是基于 [Kimpanel](https://github.com/wengxt/gnome-shell-extension-kimpanel/tree/ff82841) 修改的 GNOME Shell 输入法候选面板。**多行候选和 V 模式图标需要带有[对应改动的 WeTypeX](https://github.com/wzukhh/fcitx5-wetypex/tree/feat/kimpanel-candidate-grid)**，且候选窗口由 KimPanel 绘制。其他输入法及旧版 WeTypeX 仍使用普通 Kimpanel 候选布局。
+KimPanel 是基于 [Kimpanel](https://github.com/wengxt/gnome-shell-extension-kimpanel/tree/ff82841) 修改的 GNOME Shell 输入法候选面板。**多行候选和 V 模式适配 [最新分支的 WeTypeX 输入法](https://github.com/panxuc/fcitx5-wetypex)**，且候选窗口由 KimPanel 绘制。其他输入法及旧版 WeTypeX 仍使用普通 Kimpanel 候选布局。
 
 在「扩展 → KimPanel → 设置」中调整「展开候选行数」。默认 1 行，翻页键直接切换候选页。设为 2–5 行后，按下一页键展开并切到下一行。展开时每列按当前可见候选中该列最宽的一项计算宽度，列间距固定。候选正文在列内左对齐，当前行序号显示在正文左侧。数字键选择当前行的候选词，鼠标可点选可见候选词。回到第一行后，再按上一页键或按 Esc 可收起面板并保留组合输入。屏幕空间不足时，面板会减少可见行数并保留高亮行，超出可用宽度的候选可以横向滚动查看。
 
@@ -38,7 +38,7 @@ Run the [installation commands](#installation-commands), log out and back in, th
 
 Tested on Ubuntu 26.04 LTS (x86-64), GNOME Shell 50.1 (Wayland), Fcitx5 5.1.19, and WeTypeX with the 3.0.2.689 input engine in standalone mode. Tests covered single-row paging, expansion to two through five rows, double-pinyin V-mode icons, keyboard and mouse selection, and plain-text fallback in the original Kimpanel and application-rendered panels. We checked column alignment, kaomoji, and partial final rows at 125% and 133⅓% scaling and tested horizontal scrolling for candidates that exceed the available width. The extension retains upstream's declared GNOME 48–50 range. Desktop testing covered the configuration above.
 
-## Installation commands
+## Installation commands / 安装命令
 
 ```bash
 git clone https://github.com/wzukhh/kimpanel-wetypex.git
